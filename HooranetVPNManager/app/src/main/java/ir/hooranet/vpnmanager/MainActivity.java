@@ -180,6 +180,19 @@ public class MainActivity extends Activity {
         q.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int b,int c){}public void onTextChanged(CharSequence s,int a,int b,int c){customerFilter=0;if(s.toString().trim().isEmpty())matches.removeAllViews();else fillRows(matches,s.toString(),false);}public void afterTextChanged(Editable e){}});
     }
 
+    private void showVersionLabel(){
+        String version;
+        try {
+            version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;
+        } catch(android.content.pm.PackageManager.NameNotFoundException e) {
+            version=null;
+        }
+        TextView label=tv(version==null?"نسخه برنامه: نامشخص":"نسخه برنامه: "+version,13,Color.DKGRAY,false);
+        label.setGravity(Gravity.CENTER);
+        label.setTextDirection(View.TEXT_DIRECTION_LTR);
+        content.addView(label,new LinearLayout.LayoutParams(-1,-2));
+    }
+
     private long defaultCost(){return getPreferences(MODE_PRIVATE).getLong("default_cost",500000L);}
     private void showMore(){
         shell("بیشتر");
@@ -188,12 +201,14 @@ public class MainActivity extends Activity {
         action("بایگانی",NAVY,()->showArchive(""));
         action("پشتیبان‌گیری و بازیابی",NAVY,()->showBackup());
         action("تنظیمات",NAVY,()->showSettings());
+        showVersionLabel();
     }
     private void showSettings(){
         shell("تنظیمات");
         content.addView(tv("قیمت خرید پیش‌فرض (تومان)",15,NAVY,true));
         EditText cost=moneyInput("قیمت خرید"); cost.setText(String.valueOf(defaultCost())); content.addView(cost);
         action("ذخیره",GOLD,()->{try{getPreferences(MODE_PRIVATE).edit().putLong("default_cost",requiredMoney(cost)).apply();toast("ذخیره شد");showMore();}catch(Exception e){alert("خطا",e.getMessage());}});
+        showVersionLabel();
     }
 
     private View card(String label,String value,int accent){

@@ -176,6 +176,8 @@ public class MainActivity extends Activity {
         action("+ ثبت اشتراک جدید",GOLD,()->showForm(null));
         action("تمدید اشتراک",GREEN,()->{customerFilter=0;showList("");search.requestFocus();});
         action("نزدیک به انقضا • "+db.count("archived=0 AND expiry_epoch<="+(System.currentTimeMillis()+7L*86400000L),null),NAVY,()->{customerFilter=2;showList("");});
+        LinearLayout matches=new LinearLayout(this);matches.setOrientation(LinearLayout.VERTICAL);content.addView(matches);
+        q.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int b,int c){}public void onTextChanged(CharSequence s,int a,int b,int c){customerFilter=0;if(s.toString().trim().isEmpty())matches.removeAllViews();else fillRows(matches,s.toString(),false);}public void afterTextChanged(Editable e){}});
     }
 
     private long defaultCost(){return getPreferences(MODE_PRIVATE).getLong("default_cost",500000L);}
@@ -441,7 +443,6 @@ public class MainActivity extends Activity {
         content.addView(choosePermanent,cp);
         content.addView(name);
         content.addView(phone);
-        content.addView(rememberPermanent);
         content.addView(username);
         content.addView(password);
         content.addView(durationTitle);
@@ -454,7 +455,8 @@ public class MainActivity extends Activity {
         content.addView(paid);
         LinearLayout extra=new LinearLayout(this); extra.setOrientation(LinearLayout.VERTICAL);
         Button more=btn("اطلاعات تکمیلی و تاریخ‌ها"); content.addView(more);
-        extra.addView(type); extra.addView(server); extra.addView(start); extra.addView(expiry); extra.addView(notes);
+        rememberPermanent.setChecked(id==null);
+        extra.addView(rememberPermanent); extra.addView(type); extra.addView(server); extra.addView(start); extra.addView(expiry); extra.addView(notes);
         extra.setVisibility(View.GONE); content.addView(extra);
         more.setOnClickListener(v->extra.setVisibility(extra.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
 
@@ -712,42 +714,30 @@ public class MainActivity extends Activity {
     }
 
     private void choosePermanentCustomer(EditText name, EditText phone){
-        Cursor c=db.listPermanentCustomers();
-        if(!c.moveToFirst()){
-            c.close();
-            new AlertDialog.Builder(this)
-                    .setTitle("مشتریان ثابت")
-                    .setMessage("هنوز مشتری ثابتی ذخیره نشده است.")
-                    .setPositiveButton("افزودن مشتری",(d,w)->permanentCustomerDialog(null))
-                    .setNegativeButton("بستن",null)
-                    .show();
-            return;
-        }
-
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),dp(8),dp(16),0);
+        EditText q=input("جستجوی نام یا موبایل");box.addView(q);
+        ListView list=new ListView(this);box.addView(list,new LinearLayout.LayoutParams(-1,dp(300)));
         java.util.ArrayList<Long> ids=new java.util.ArrayList<>();
         java.util.ArrayList<String> labels=new java.util.ArrayList<>();
-        do{
-            long id=c.getLong(c.getColumnIndexOrThrow("_id"));
-            String n=c.getString(c.getColumnIndexOrThrow("name"));
-            String p=c.getString(c.getColumnIndexOrThrow("phone"));
-            ids.add(id);
-            labels.add((p==null||p.trim().isEmpty())?n:(n+"   •   "+p));
-        }while(c.moveToNext());
-        c.close();
-
-        new AlertDialog.Builder(this)
-                .setTitle("انتخاب مشتری ثابت")
-                .setItems(labels.toArray(new String[0]),(d,which)->{
-                    Cursor x=db.getPermanentCustomer(ids.get(which));
-                    if(x.moveToFirst()){
-                        name.setText(x.getString(x.getColumnIndexOrThrow("name")));
-                        phone.setText(x.getString(x.getColumnIndexOrThrow("phone")));
-                    }
-                    x.close();
-                })
-                .setPositiveButton("مدیریت مشتریان",(d,w)->showPermanentCustomers())
-                .setNegativeButton("انصراف",null)
-                .show();
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,labels);list.setAdapter(adapter);
+        Runnable refresh=()->{
+            ids.clear();labels.clear();
+            String term=q.getText().toString().trim();
+            try(Cursor c=db.listPermanentCustomers()){
+                while(c.moveToNext()){
+                    String n=c.getString(c.getColumnIndexOrThrow("name")),p=c.getString(c.getColumnIndexOrThrow("phone"));
+                    if(!n.contains(term)&&!(p!=null&&p.contains(term)))continue;
+                    ids.add(c.getLong(c.getColumnIndexOrThrow("_id")));labels.add(n+(p==null||p.isEmpty()?"":" • "+p));
+                }
+            }
+            adapter.notifyDataSetChanged();
+        };
+        q.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int b,int c){}public void onTextChanged(CharSequence s,int a,int b,int c){refresh.run();}public void afterTextChanged(Editable e){}});
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("انتخاب مشتری ثابت").setView(box).setNegativeButton("بستن",null).create();
+        list.setOnItemClickListener((a,v,pos,id)->{
+            try(Cursor c=db.getPermanentCustomer(ids.get(pos))){if(c.moveToFirst()){name.setText(c.getString(c.getColumnIndexOrThrow("name")));phone.setText(c.getString(c.getColumnIndexOrThrow("phone")));}}
+            d.dismiss();
+        });refresh.run();d.show();
     }
 
     private void showPermanentCustomers(){
@@ -1035,10 +1025,13 @@ public class MainActivity extends Activity {
     private interface PasswordAction{void run(String pass)throws Exception;}
     private void askBackupPassword(boolean creating,PasswordAction action){
         EditText p=passwordInput("رمز فایل پشتیبان");
-        AlertDialog d=new AlertDialog.Builder(this).setTitle(creating?"انتخاب رمز پشتیبان":"رمز پشتیبان").setView(p).setPositiveButton("ادامه",null).setNegativeButton("انصراف",null).create();
+        EditText confirm=passwordInput("تکرار رمز");
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),dp(8),dp(16),0);box.addView(p);if(creating)box.addView(confirm);
+        AlertDialog d=new AlertDialog.Builder(this).setTitle(creating?"انتخاب رمز پشتیبان":"رمز پشتیبان").setView(box).setPositiveButton("ادامه",null).setNegativeButton("انصراف",null).create();
         d.setOnShowListener(v->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{
             String pass=p.getText().toString();
             if(pass.isEmpty()||(creating&&pass.length()<8)){p.setError("حداقل ۸ کاراکتر");return;}
+            if(creating&&!pass.equals(confirm.getText().toString())){confirm.setError("رمزها یکسان نیستند");return;}
             try{action.run(pass);d.dismiss();}catch(Exception e){alert("خطا","رمز اشتباه است یا عملیات فایل انجام نشد");}
         }));d.show();
     }

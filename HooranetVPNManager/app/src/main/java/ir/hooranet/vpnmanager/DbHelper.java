@@ -9,11 +9,11 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class DbHelper extends SQLiteOpenHelper {
-    public DbHelper(Context c) { super(c, "hooranet_vpn.db", null, 4); }
+    public DbHelper(Context c) { super(c, "hooranet_vpn.db", null, 5); }
 
     @Override public void onCreate(SQLiteDatabase db) {
-        db.execSQL("CREATE TABLE clients (_id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,phone TEXT,username TEXT NOT NULL UNIQUE,vpn_type TEXT,server_name TEXT,start_jalali TEXT,expiry_jalali TEXT,start_epoch INTEGER,expiry_epoch INTEGER,amount INTEGER DEFAULT 0,purchase_cost INTEGER DEFAULT 0,paid INTEGER DEFAULT 1,notes TEXT,created_at INTEGER,archived INTEGER DEFAULT 0,notified_expiry_epoch INTEGER DEFAULT 0)");
-        db.execSQL("CREATE TABLE renewals (_id INTEGER PRIMARY KEY AUTOINCREMENT,client_id INTEGER,old_expiry_jalali TEXT,new_expiry_jalali TEXT,amount INTEGER DEFAULT 0,purchase_cost INTEGER DEFAULT 0,paid INTEGER DEFAULT 1,created_at INTEGER)");
+        db.execSQL("CREATE TABLE clients (_id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,phone TEXT,username TEXT NOT NULL UNIQUE,password_enc TEXT,vpn_type TEXT,server_name TEXT,start_jalali TEXT,expiry_jalali TEXT,start_epoch INTEGER,expiry_epoch INTEGER,amount INTEGER DEFAULT 0,purchase_cost INTEGER DEFAULT 0,paid INTEGER DEFAULT 1,notes TEXT,created_at INTEGER,archived INTEGER DEFAULT 0,notified_expiry_epoch INTEGER DEFAULT 0)");
+        db.execSQL("CREATE TABLE renewals (_id INTEGER PRIMARY KEY AUTOINCREMENT,client_id INTEGER,old_username TEXT,new_username TEXT,old_expiry_jalali TEXT,new_expiry_jalali TEXT,amount INTEGER DEFAULT 0,purchase_cost INTEGER DEFAULT 0,paid INTEGER DEFAULT 1,created_at INTEGER)");
         db.execSQL("CREATE TABLE permanent_customers (_id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,phone TEXT,created_at INTEGER,updated_at INTEGER)");
         db.execSQL("CREATE UNIQUE INDEX idx_permanent_customers_phone ON permanent_customers(phone) WHERE phone IS NOT NULL AND phone <> '';");
         db.execSQL("CREATE INDEX idx_clients_expiry ON clients(expiry_epoch)");
@@ -33,13 +33,19 @@ public class DbHelper extends SQLiteOpenHelper {
             db.execSQL("ALTER TABLE clients ADD COLUMN archived INTEGER DEFAULT 0");
             db.execSQL("ALTER TABLE clients ADD COLUMN notified_expiry_epoch INTEGER DEFAULT 0");
         }
+        if(oldV < 5){
+            db.execSQL("ALTER TABLE clients ADD COLUMN password_enc TEXT");
+            db.execSQL("ALTER TABLE renewals ADD COLUMN old_username TEXT");
+            db.execSQL("ALTER TABLE renewals ADD COLUMN new_username TEXT");
+        }
     }
 
-    public long saveClient(Long id, String name, String phone, String username, String type,
+    public long saveClient(Long id, String name, String phone, String username, String password, String type,
                            String server, String start, String expiry, long startEpoch, long expiryEpoch,
-                           long amount, long purchaseCost, boolean paid, String notes) {
+                           long amount, long purchaseCost, boolean paid, String notes) throws Exception {
         ContentValues v = new ContentValues();
         v.put("name", name.trim()); v.put("phone", phone.trim()); v.put("username", username.trim());
+        v.put("password_enc", Vault.seal(password));
         v.put("vpn_type", type); v.put("server_name", server.trim());
         v.put("start_jalali", start); v.put("expiry_jalali", expiry);
         v.put("start_epoch", startEpoch); v.put("expiry_epoch", expiryEpoch);
@@ -55,19 +61,22 @@ public class DbHelper extends SQLiteOpenHelper {
         return id;
     }
 
-    public Cursor list(String q) {
-        SQLiteDatabase db = getReadableDatabase();
-        if (q == null || q.trim().isEmpty())
-            return db.rawQuery("SELECT * FROM clients WHERE archived=0 ORDER BY expiry_epoch ASC", null);
-        String s = "%" + q.trim() + "%";
-        return db.rawQuery("SELECT * FROM clients WHERE archived=0 AND (name LIKE ? OR phone LIKE ? OR username LIKE ? OR server_name LIKE ?) ORDER BY expiry_epoch ASC", new String[]{s,s,s,s});
+    public Cursor list(String q) { return searchClients(q,1); }
+    public Cursor listArchived(String q) { return searchClients(q,3); }
+    // 0 all, 1 active, 2 expiring, 3 archived, 4 unpaid
+    public Cursor searchClients(String q,int filter) {
+        String where="1=1";
+        if(filter==1) where="archived=0";
+        if(filter==2) where="archived=0 AND expiry_epoch<="+(System.currentTimeMillis()+7L*86400000L);
+        if(filter==3) where="archived=1";
+        if(filter==4) where="(paid=0 OR EXISTS (SELECT 1 FROM renewals r WHERE r.client_id=clients._id AND r.paid=0))";
+        String s="%"+(q==null?"":q.trim())+"%";
+        return getReadableDatabase().rawQuery("SELECT * FROM clients WHERE "+where+
+            " AND (name LIKE ? OR phone LIKE ? OR username LIKE ? OR server_name LIKE ? OR EXISTS "+
+            "(SELECT 1 FROM renewals r WHERE r.client_id=clients._id AND (r.old_username LIKE ? OR r.new_username LIKE ?))) ORDER BY archived,expiry_epoch",new String[]{s,s,s,s,s,s});
     }
-
-    public Cursor listArchived(String q) {
-        SQLiteDatabase db=getReadableDatabase();
-        if(q==null || q.trim().isEmpty()) return db.rawQuery("SELECT * FROM clients WHERE archived=1 ORDER BY expiry_epoch DESC",null);
-        String s="%"+q.trim()+"%";
-        return db.rawQuery("SELECT * FROM clients WHERE archived=1 AND (name LIKE ? OR phone LIKE ? OR username LIKE ? OR server_name LIKE ?) ORDER BY expiry_epoch DESC",new String[]{s,s,s,s});
+    public Cursor renewalHistory(long id){
+        return getReadableDatabase().rawQuery("SELECT * FROM renewals WHERE client_id=? ORDER BY created_at DESC,_id DESC",new String[]{String.valueOf(id)});
     }
     public Cursor expiryCandidates() { return getReadableDatabase().rawQuery("SELECT _id,name,expiry_epoch,notified_expiry_epoch,archived FROM clients",null); }
     public void markExpiryNotified(long id,long expiry) {
@@ -222,25 +231,42 @@ public class DbHelper extends SQLiteOpenHelper {
         db.delete("clients","_id=?",new String[]{String.valueOf(id)});
     }
 
-    public void renew(long id, int months, long amount, long purchaseCost, boolean paid) {
-        Cursor c=getClient(id);
-        if(!c.moveToFirst()){ c.close(); return; }
-        long oldEpoch=c.getLong(c.getColumnIndexOrThrow("expiry_epoch"));
-        String oldJ=c.getString(c.getColumnIndexOrThrow("expiry_jalali"));
-        c.close();
-        long base=Math.max(oldEpoch,System.currentTimeMillis());
-        long newEpoch=PersianDateUtil.addMonths(base, months);
-        String newJ=PersianDateUtil.format(newEpoch);
-
+    public void renew(long id, int months, long amount, long purchaseCost, boolean paid,
+                      boolean replaceAccount, String newUser, String password, long startEpoch, long newEpoch) throws Exception {
         SQLiteDatabase db=getWritableDatabase();
-        ContentValues v=new ContentValues();
-        v.put("expiry_epoch",newEpoch); v.put("expiry_jalali",newJ); v.put("archived",0); v.put("notified_expiry_epoch",0);
-        db.update("clients",v,"_id=?",new String[]{String.valueOf(id)});
-
-        ContentValues r=new ContentValues();
-        r.put("client_id",id); r.put("old_expiry_jalali",oldJ); r.put("new_expiry_jalali",newJ);
-        r.put("amount",amount); r.put("purchase_cost",purchaseCost); r.put("paid",paid?1:0); r.put("created_at",System.currentTimeMillis());
-        db.insert("renewals",null,r);
+        db.beginTransaction();
+        try {
+            String oldUser,oldJ;
+            long oldEpoch;
+            try(Cursor c=getClient(id)){
+                if(!c.moveToFirst()) throw new IllegalArgumentException("مشتری یافت نشد");
+                oldEpoch=c.getLong(c.getColumnIndexOrThrow("expiry_epoch"));
+                oldJ=c.getString(c.getColumnIndexOrThrow("expiry_jalali"));
+                oldUser=c.getString(c.getColumnIndexOrThrow("username"));
+            }
+            if(!replaceAccount){
+                newUser=oldUser;
+                newEpoch=PersianDateUtil.addMonths(Math.max(oldEpoch,System.currentTimeMillis()),months);
+            } else if(newUser.trim().isEmpty() || password.isEmpty() || newEpoch<=startEpoch) {
+                throw new IllegalArgumentException("نام کاربری، رمز و تاریخ معتبر لازم است");
+            }
+            String newJ=PersianDateUtil.format(newEpoch);
+            ContentValues v=new ContentValues();
+            v.put("expiry_epoch",newEpoch); v.put("expiry_jalali",newJ);
+            v.put("archived",0); v.put("notified_expiry_epoch",0);
+            if(replaceAccount){
+                v.put("username",newUser.trim()); v.put("password_enc",Vault.seal(password));
+                v.put("start_epoch",startEpoch); v.put("start_jalali",PersianDateUtil.format(startEpoch));
+            }
+            if(db.update("clients",v,"_id=?",new String[]{String.valueOf(id)})!=1)
+                throw new IllegalStateException("تمدید ثبت نشد");
+            ContentValues r=new ContentValues();
+            r.put("client_id",id); r.put("old_username",oldUser); r.put("new_username",newUser.trim());
+            r.put("old_expiry_jalali",oldJ); r.put("new_expiry_jalali",newJ);
+            r.put("amount",amount); r.put("purchase_cost",purchaseCost); r.put("paid",paid?1:0); r.put("created_at",System.currentTimeMillis());
+            db.insertOrThrow("renewals",null,r);
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
     }
 
     private JSONArray tableToJson(String table) throws Exception {
@@ -252,7 +278,8 @@ public class DbHelper extends SQLiteOpenHelper {
             for(String col:cols){
                 int i=c.getColumnIndex(col);
                 int type=c.getType(i);
-                if(type==Cursor.FIELD_TYPE_INTEGER) o.put(col,c.getLong(i));
+                if(col.equals("password_enc")) o.put("password",Vault.open(c.getString(i)));
+                else if(type==Cursor.FIELD_TYPE_INTEGER) o.put(col,c.getLong(i));
                 else if(type==Cursor.FIELD_TYPE_NULL) o.put(col,JSONObject.NULL);
                 else o.put(col,c.getString(i));
             }
@@ -264,7 +291,7 @@ public class DbHelper extends SQLiteOpenHelper {
 
     public String exportJson() throws Exception {
         JSONObject root=new JSONObject();
-        root.put("version",2);
+        root.put("version",3);
         root.put("exported_at",System.currentTimeMillis());
         root.put("clients",tableToJson("clients"));
         root.put("renewals",tableToJson("renewals"));
@@ -290,13 +317,13 @@ public class DbHelper extends SQLiteOpenHelper {
             if(renewals!=null){
                 for(int i=0;i<renewals.length();i++){
                     ContentValues v=jsonValues(renewals.getJSONObject(i));
-                    db.insert("renewals",null,v);
+                    db.insertOrThrow("renewals",null,v);
                 }
             }
             if(permanentCustomers!=null){
                 for(int i=0;i<permanentCustomers.length();i++){
                     ContentValues v=jsonValues(permanentCustomers.getJSONObject(i));
-                    db.insert("permanent_customers",null,v);
+                    db.insertOrThrow("permanent_customers",null,v);
                 }
             }
             db.setTransactionSuccessful();
@@ -312,7 +339,9 @@ public class DbHelper extends SQLiteOpenHelper {
         for(int i=0;i<names.length();i++){
             String k=names.getString(i);
             Object x=o.get(k);
-            if(x==JSONObject.NULL) v.putNull(k);
+            if(k.equals("password")) v.put("password_enc",Vault.seal(x==JSONObject.NULL?"":String.valueOf(x)));
+            else if(k.equals("password_enc")) throw new IllegalArgumentException("فرمت رمز پشتیبان نامعتبر است");
+            else if(x==JSONObject.NULL) v.putNull(k);
             else if(x instanceof Number) v.put(k,((Number)x).longValue());
             else v.put(k,String.valueOf(x));
         }

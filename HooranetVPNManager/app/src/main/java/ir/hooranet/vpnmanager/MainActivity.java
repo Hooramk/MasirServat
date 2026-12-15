@@ -29,6 +29,7 @@ public class MainActivity extends Activity {
     private DbHelper db;
     private LinearLayout content;
     private EditText search;
+    private int customerFilter=0;
 
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
@@ -139,7 +140,7 @@ public class MainActivity extends Activity {
             return insets;
         });
 
-        String[] n={"داشبورد","مشتریان","+ ثبت","پشتیبان"};
+        String[] n={"خانه","مشتریان","+ ثبت","بیشتر"};
         for(int i=0;i<n.length;i++){
             Button b=btn(n[i]);
             if(i==2)b.setBackground(bg(GOLD,12));
@@ -148,7 +149,7 @@ public class MainActivity extends Activity {
                 if(k==0)showDashboard();
                 else if(k==1)showList("");
                 else if(k==2)showForm(null);
-                else showBackup();
+                else showMore();
             });
             LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(48),1);
             p.setMargins(dp(3),0,dp(3),0);
@@ -159,62 +160,38 @@ public class MainActivity extends Activity {
         nav.requestApplyInsets();
     }
 
+    private void action(String label,int color,Runnable run){
+        Button b=btn(label); b.setBackground(bg(color,12));
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(54)); p.setMargins(0,0,0,dp(10));
+        content.addView(b,p); b.setOnClickListener(v->run.run());
+    }
+
     private void showDashboard(){
-        shell("داشبورد");
-        long now=System.currentTimeMillis();
-        long soon=now+7L*86400000L;
+        shell("خانه");
+        content.addView(tv("امروز چه کاری انجام می‌دهی؟",20,NAVY,true));
+        EditText q=input("جستجوی نام، موبایل یا Username");
+        content.addView(q);
+        q.setOnEditorActionListener((v,a,event)->{customerFilter=0;showList(q.getText().toString());return true;});
+        action("جستجوی مشتری",NAVY,()->{customerFilter=0;showList(q.getText().toString());});
+        action("+ ثبت اشتراک جدید",GOLD,()->showForm(null));
+        action("تمدید اشتراک",GREEN,()->{customerFilter=0;showList("");search.requestFocus();});
+        action("نزدیک به انقضا • "+db.count("archived=0 AND expiry_epoch<="+(System.currentTimeMillis()+7L*86400000L),null),NAVY,()->{customerFilter=2;showList("");});
+    }
 
-        int total=db.count(null,null);
-        int active=db.count("archived=0 AND expiry_epoch>=?",new String[]{String.valueOf(now)});
-        int expiring=db.count("archived=0 AND expiry_epoch>=? AND expiry_epoch<=?",new String[]{String.valueOf(now),String.valueOf(soon)});
-        int expired=db.archivedCount();
-
-        LinearLayout grid=new LinearLayout(this);
-        grid.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout r1=new LinearLayout(this),r2=new LinearLayout(this);
-
-        r1.addView(card("کل مشتری‌ها",String.valueOf(total),NAVY),new LinearLayout.LayoutParams(0,dp(105),1));
-        r1.addView(card("فعال",String.valueOf(active),GREEN),new LinearLayout.LayoutParams(0,dp(105),1));
-        r2.addView(card("تا ۷ روز",String.valueOf(expiring),ORANGE),new LinearLayout.LayoutParams(0,dp(105),1));
-        r2.addView(card("بایگانی",String.valueOf(expired),RED),new LinearLayout.LayoutParams(0,dp(105),1));
-
-        grid.addView(r1);
-        grid.addView(r2);
-        content.addView(grid);
-
-        LinearLayout finance=new LinearLayout(this);
-        finance.setOrientation(LinearLayout.VERTICAL);
-        finance.setBackground(bg(Color.WHITE,12));
-        finance.setPadding(dp(14),dp(10),dp(14),dp(10));
-
-        finance.addView(tv("جمع فروش:  "+money(db.sumRevenue())+" تومان",15,NAVY,true));
-        finance.addView(tv("جمع خرید:  "+money(db.sumPurchase())+" تومان",15,Color.DKGRAY,false));
-        TextView profitTotal=tv("سود کل:  "+money(db.sumProfit())+" تومان",17,db.sumProfit()>=0?GREEN:RED,true);
-        finance.addView(profitTotal);
-
-        LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,-2);
-        rp.setMargins(0,dp(10),0,dp(10));
-        content.addView(finance,rp);
-
-        Button monthlyReport=btn("گزارش مالی ماهانه");
-        monthlyReport.setBackground(bg(GOLD,12));
-        LinearLayout.LayoutParams mrp=new LinearLayout.LayoutParams(-1,dp(50));
-        mrp.setMargins(0,0,0,dp(12));
-        content.addView(monthlyReport,mrp);
-        monthlyReport.setOnClickListener(v->{
-            int[] ym=PersianDateUtil.currentJalaliYearMonth();
-            showFinancialReport(ym[0],ym[1]);
-        });
-
-        Button archive=btn("مشاهده بایگانی");
-        archive.setBackground(bg(RED,12));
-        LinearLayout.LayoutParams arp=new LinearLayout.LayoutParams(-1,dp(48));
-        arp.setMargins(0,dp(8),0,dp(8));
-        content.addView(archive,arp);
-        archive.setOnClickListener(v->showArchive(""));
-        TextView h=tv("اشتراک‌های نیازمند پیگیری",18,NAVY,true);
-        content.addView(h);
-        addRows("",true);
+    private long defaultCost(){return getPreferences(MODE_PRIVATE).getLong("default_cost",500000L);}
+    private void showMore(){
+        shell("بیشتر");
+        action("گزارش مالی",NAVY,()->{int[] ym=PersianDateUtil.currentJalaliYearMonth();showFinancialReport(ym[0],ym[1]);});
+        action("مشتریان ثابت",NAVY,()->showPermanentCustomers());
+        action("بایگانی",NAVY,()->showArchive(""));
+        action("پشتیبان‌گیری و بازیابی",NAVY,()->showBackup());
+        action("تنظیمات",NAVY,()->showSettings());
+    }
+    private void showSettings(){
+        shell("تنظیمات");
+        content.addView(tv("قیمت خرید پیش‌فرض (تومان)",15,NAVY,true));
+        EditText cost=moneyInput("قیمت خرید"); cost.setText(String.valueOf(defaultCost())); content.addView(cost);
+        action("ذخیره",GOLD,()->{try{getPreferences(MODE_PRIVATE).edit().putLong("default_cost",requiredMoney(cost)).apply();toast("ذخیره شد");showMore();}catch(Exception e){alert("خطا",e.getMessage());}});
     }
 
     private View card(String label,String value,int accent){
@@ -240,34 +217,24 @@ public class MainActivity extends Activity {
 
     private void showList(String q){
         shell("مشتریان");
-
-        Button permanent=btn("مشتریان ثابت");
-        permanent.setBackground(bg(GOLD,12));
-        LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-1,dp(50));
-        pp.setMargins(0,0,0,dp(10));
-        content.addView(permanent,pp);
-        permanent.setOnClickListener(v->showPermanentCustomers());
-
-        Button archive=btn("بایگانی مشتریان");
-        archive.setBackground(bg(RED,12));
-        LinearLayout.LayoutParams ar=new LinearLayout.LayoutParams(-1,dp(48));
-        ar.setMargins(0,0,0,dp(10));
-        content.addView(archive,ar);
-        archive.setOnClickListener(v->showArchive(""));
-        search=input("جست‌وجو: نام، موبایل، یوزرنیم یا سرور");
-        search.setText(q);
-        content.addView(search);
-
-        LinearLayout box=new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        content.addView(box);
-
+        search=input("جستجوی نام، موبایل یا Username");
+        search.setText(q); content.addView(search);
+        Spinner filter=new Spinner(this);
+        filter.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"همه مشتریان","فعال","نزدیک به انقضا","بایگانی","بدهکار","مشتریان ثابت"}));
+        styleSpinner(filter); filter.setSelection(customerFilter); content.addView(filter);
+        LinearLayout box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); content.addView(box);
         search.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int c,int a){}
-            public void onTextChanged(CharSequence s,int st,int b,int c){ fillRows(box,s.toString(),false); }
+            public void onTextChanged(CharSequence s,int st,int b,int c){fillRows(box,s.toString(),false);}
             public void afterTextChanged(Editable e){}
         });
-
+        filter.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onNothingSelected(AdapterView<?> p){}
+            public void onItemSelected(AdapterView<?> p,View v,int pos,long id){
+                if(pos==5){customerFilter=0;showPermanentCustomers();return;}
+                customerFilter=pos;fillRows(box,search.getText().toString(),false);
+            }
+        });
         fillRows(box,q,false);
     }
 
@@ -332,7 +299,7 @@ public class MainActivity extends Activity {
 
     private void fillRows(LinearLayout box,String q,boolean followup){
         box.removeAllViews();
-        Cursor c=db.list(q);
+        Cursor c=db.searchClients(q,followup?2:customerFilter);
         long now=System.currentTimeMillis();
         long limit=now+7L*86400000L;
         int shown=0;
@@ -363,6 +330,10 @@ public class MainActivity extends Activity {
             row.addView(a);
             row.addView(b);
             row.addView(st);
+            if(c.getInt(c.getColumnIndexOrThrow("archived"))==1) row.addView(tv("بایگانی",12,RED,true));
+            Button renew=btn("تمدید سریع"); renew.setBackground(bg(GREEN,10));
+            row.addView(renew,new LinearLayout.LayoutParams(-1,dp(44)));
+            renew.setOnClickListener(v->renewDialog(id,null));
             row.setOnClickListener(v->showDetail(id));
 
             LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);
@@ -386,11 +357,13 @@ public class MainActivity extends Activity {
         EditText name=input("نام مشتری *");
         EditText phone=input("شماره موبایل");
         EditText username=input("Username *");
+        username.setTextDirection(View.TEXT_DIRECTION_LTR);
+        EditText password=passwordInput("Password");
         EditText server=input("نام سرور / لوکیشن");
         EditText start=input("تاریخ شروع شمسی - مثال 1405/07/01");
         EditText expiry=input("تاریخ انقضا شمسی");
-        EditText amount=input("مبلغ فروش (تومان)");
-        EditText purchaseCost=input("قیمت خرید (تومان)");
+        EditText amount=moneyInput("مبلغ فروش (تومان)");
+        EditText purchaseCost=moneyInput("قیمت خرید (تومان)");
         TextView profitPreview=tv("سود: ۰ تومان",15,GREEN,true);
         profitPreview.setBackground(bg(Color.WHITE,10));
         profitPreview.setPadding(dp(12),dp(10),dp(12),dp(10));
@@ -409,6 +382,7 @@ public class MainActivity extends Activity {
         };
         amount.addTextChangedListener(profitWatcher);
         purchaseCost.addTextChangedListener(profitWatcher);
+        if(id==null)purchaseCost.setText(String.valueOf(defaultCost()));
 
         Button choosePermanent=btn("انتخاب مشتری ثابت");
         choosePermanent.setBackground(bg(GOLD,12));
@@ -469,19 +443,20 @@ public class MainActivity extends Activity {
         content.addView(phone);
         content.addView(rememberPermanent);
         content.addView(username);
-        content.addView(type);
-        content.addView(server);
-        content.addView(start);
+        content.addView(password);
         content.addView(durationTitle);
         content.addView(durationRow);
-        content.addView(expiry);
         content.addView(amount);
         content.addView(purchaseCost);
         LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(-1,dp(50));
         fp.setMargins(0,0,0,dp(9));
         content.addView(profitPreview,fp);
         content.addView(paid);
-        content.addView(notes);
+        LinearLayout extra=new LinearLayout(this); extra.setOrientation(LinearLayout.VERTICAL);
+        Button more=btn("اطلاعات تکمیلی و تاریخ‌ها"); content.addView(more);
+        extra.addView(type); extra.addView(server); extra.addView(start); extra.addView(expiry); extra.addView(notes);
+        extra.setVisibility(View.GONE); content.addView(extra);
+        more.setOnClickListener(v->extra.setVisibility(extra.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
 
         if(id!=null){
             Cursor c=db.getClient(id);
@@ -489,6 +464,7 @@ public class MainActivity extends Activity {
                 name.setText(c.getString(c.getColumnIndexOrThrow("name")));
                 phone.setText(c.getString(c.getColumnIndexOrThrow("phone")));
                 username.setText(c.getString(c.getColumnIndexOrThrow("username")));
+                try{password.setText(Vault.open(c.getString(c.getColumnIndexOrThrow("password_enc"))));}catch(Exception e){c.close();alert("خطا","رمز ذخیره‌شده قابل خواندن نیست");showList("");return;}
                 server.setText(c.getString(c.getColumnIndexOrThrow("server_name")));
                 start.setText(c.getString(c.getColumnIndexOrThrow("start_jalali")));
                 expiry.setText(c.getString(c.getColumnIndexOrThrow("expiry_jalali")));
@@ -517,14 +493,15 @@ public class MainActivity extends Activity {
 
                 if(e<s)throw new Exception("تاریخ انقضا باید بعد از شروع باشد");
 
-                long money=parseMoney(amount.getText().toString());
-                long cost=parseMoney(purchaseCost.getText().toString());
+                long money=requiredMoney(amount);
+                long cost=requiredMoney(purchaseCost);
 
                 db.saveClient(
                         id,
                         name.getText().toString(),
                         phone.getText().toString(),
                         username.getText().toString(),
+                        password.getText().toString(),
                         String.valueOf(type.getSelectedItem()),
                         server.getText().toString(),
                         PersianDateUtil.format(s),
@@ -581,6 +558,7 @@ public class MainActivity extends Activity {
         String name=c.getString(c.getColumnIndexOrThrow("name"));
         String phone=c.getString(c.getColumnIndexOrThrow("phone"));
         String user=c.getString(c.getColumnIndexOrThrow("username"));
+        String enc=c.getString(c.getColumnIndexOrThrow("password_enc"));
         String type=c.getString(c.getColumnIndexOrThrow("vpn_type"));
         String server=c.getString(c.getColumnIndexOrThrow("server_name"));
         String start=c.getString(c.getColumnIndexOrThrow("start_jalali"));
@@ -622,9 +600,14 @@ public class MainActivity extends Activity {
             box.addView(tv(s,14,NAVY,s.startsWith("نام:")||s.startsWith("Username:")));
         }
 
+        Button copy=btn("کپی Username"); box.addView(copy); copy.setOnClickListener(v->copyValue("Username",user));
+        Button reveal=btn("نمایش / کپی Password"); box.addView(reveal);
+        reveal.setOnClickListener(v->{try{String p=Vault.open(enc);if(p.isEmpty()){toast("رمزی ثبت نشده");return;}new AlertDialog.Builder(this).setTitle("Password").setMessage(p).setPositiveButton("کپی",(a,b)->copyValue("Password",p)).setNegativeButton("بستن",null).show();}catch(Exception e){alert("خطا","رمز قابل خواندن نیست");}});
+        Button history=btn("تاریخچه تمدیدها"); box.addView(history); history.setOnClickListener(v->showHistory(id));
+        ScrollView scroll=new ScrollView(this); scroll.addView(box);
         AlertDialog d=new AlertDialog.Builder(this)
                 .setTitle("جزئیات اشتراک")
-                .setView(box)
+                .setView(scroll)
                 .setPositiveButton("تمدید",null)
                 .setNeutralButton("ویرایش",null)
                 .setNegativeButton("بستن",null)
@@ -657,60 +640,75 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void renewDialog(long id,Dialog parent){
-        LinearLayout box=new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20),0,dp(20),0);
-
-        EditText amount=input("مبلغ فروش تمدید (تومان)");
-        EditText purchaseCost=input("قیمت خرید تمدید (تومان)");
-        TextView profitPreview=tv("سود تمدید: ۰ تومان",15,GREEN,true);
-        profitPreview.setBackground(bg(Color.WHITE,10));
-        profitPreview.setPadding(dp(12),dp(10),dp(12),dp(10));
-
-        TextWatcher renewalProfitWatcher=new TextWatcher(){
-            public void beforeTextChanged(CharSequence s,int st,int count,int after){}
-            public void onTextChanged(CharSequence s,int st,int before,int count){
-                long sale=parseMoney(amount.getText().toString());
-                long cost=parseMoney(purchaseCost.getText().toString());
-                long p=sale-cost;
-                profitPreview.setText("سود تمدید: "+money(p)+" تومان");
-                profitPreview.setTextColor(p>=0?GREEN:RED);
+    private void copyValue(String label,String value){
+        android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+        ClipData clip=ClipData.newPlainText(label,value);
+        if(android.os.Build.VERSION.SDK_INT>=24 && label.equals("Password")){
+            android.os.PersistableBundle extras=new android.os.PersistableBundle();
+            extras.putBoolean("android.content.extra.IS_SENSITIVE",true);clip.getDescription().setExtras(extras);
+        }
+        cm.setPrimaryClip(clip);toast("کپی شد");
+    }
+    private void showHistory(long id){
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+        try(Cursor c=db.renewalHistory(id)){
+            while(c.moveToNext()){
+                String old=c.getString(c.getColumnIndexOrThrow("old_username"));
+                String next=c.getString(c.getColumnIndexOrThrow("new_username"));
+                box.addView(tv((old==null?"تمدید قدیمی":old+" → "+next)+"\nانقضا: "+c.getString(c.getColumnIndexOrThrow("new_expiry_jalali"))+
+                    "\nفروش: "+money(c.getLong(c.getColumnIndexOrThrow("amount")))+" | خرید: "+money(c.getLong(c.getColumnIndexOrThrow("purchase_cost")))+
+                    " | "+(c.getInt(c.getColumnIndexOrThrow("paid"))==1?"پرداخت شده":"بدهکار"),14,NAVY,false));
             }
+        }
+        if(box.getChildCount()==0)box.addView(tv("هنوز تمدیدی ثبت نشده",14,Color.GRAY,false));
+        ScrollView scroll=new ScrollView(this);scroll.addView(box);
+        new AlertDialog.Builder(this).setTitle("تاریخچه تمدیدها").setView(scroll).setPositiveButton("بستن",null).show();
+    }
+
+    private void renewDialog(long id,Dialog parent){
+        if(parent!=null)parent.dismiss();
+        String name;
+        try(Cursor c=db.getClient(id)){if(!c.moveToFirst())return;name=c.getString(c.getColumnIndexOrThrow("name"));}
+        shell("تمدید سریع");
+        content.addView(tv(name,20,NAVY,true));
+        CheckBox replace=new CheckBox(this);replace.setText("اکانت جدید");replace.setChecked(true);content.addView(replace);
+        LinearLayout credentials=new LinearLayout(this);credentials.setOrientation(LinearLayout.VERTICAL);content.addView(credentials);
+        EditText user=input("Username جدید");user.setTextDirection(View.TEXT_DIRECTION_LTR);
+        EditText password=passwordInput("Password جدید");
+        credentials.addView(user);credentials.addView(password);
+        Spinner months=new Spinner(this);months.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"۱ ماه","۳ ماه","۶ ماه"}));styleSpinner(months);content.addView(months);
+        EditText amount=moneyInput("مبلغ فروش تمدید (تومان)");
+        EditText cost=moneyInput("قیمت خرید تمدید (تومان)");
+        TextView profit=tv("سود تمدید",15,GREEN,true);
+        content.addView(amount);content.addView(cost);content.addView(profit);
+        TextWatcher watcher=new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int st,int c,int a){}
+            public void onTextChanged(CharSequence s,int st,int b,int c){long p=parseMoney(amount.getText().toString())-parseMoney(cost.getText().toString());profit.setText("سود: "+money(p)+" تومان");profit.setTextColor(p>=0?GREEN:RED);}
             public void afterTextChanged(Editable e){}
         };
-        amount.addTextChangedListener(renewalProfitWatcher);
-        purchaseCost.addTextChangedListener(renewalProfitWatcher);
-
-        Spinner months=new Spinner(this);
-        months.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"۱ ماه","۳ ماه","۶ ماه"}));
-
-        Spinner paid=new Spinner(this);
-        paid.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"پرداخت شده","پرداخت نشده"}));
-
-        styleSpinner(months);
-        styleSpinner(paid);
-
-        box.addView(months);
-        box.addView(amount);
-        box.addView(purchaseCost);
-        box.addView(profitPreview);
-        box.addView(paid);
-
-        new AlertDialog.Builder(this)
-                .setTitle("تمدید اشتراک")
-                .setView(box)
-                .setPositiveButton("ثبت تمدید",(a,b)->{
-                    int[] m={1,3,6};
-                    db.renew(id,m[months.getSelectedItemPosition()],parseMoney(amount.getText().toString()),parseMoney(purchaseCost.getText().toString()),paid.getSelectedItemPosition()==0);
-                    toast("تمدید ثبت شد");
-                    parent.dismiss();
-                    showList("");
-                })
-                .setNegativeButton("انصراف",null)
-                .show();
+        amount.addTextChangedListener(watcher);cost.addTextChangedListener(watcher);cost.setText(String.valueOf(defaultCost()));
+        CheckBox paid=new CheckBox(this);paid.setText("پرداخت شده");paid.setChecked(true);content.addView(paid);
+        LinearLayout dates=new LinearLayout(this);dates.setOrientation(LinearLayout.VERTICAL);dates.setVisibility(View.GONE);
+        EditText start=input("تاریخ شروع شمسی");start.setText(PersianDateUtil.today());
+        EditText expiry=input("تاریخ انقضا");setExpiryFromMonths(start,expiry,1);
+        dates.addView(start);dates.addView(expiry);
+        Button dateButton=btn("تغییر تاریخ‌ها (اختیاری)");content.addView(dateButton);content.addView(dates);
+        dateButton.setOnClickListener(v->dates.setVisibility(dates.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
+        replace.setOnCheckedChangeListener((v,on)->{credentials.setVisibility(on?View.VISIBLE:View.GONE);dateButton.setVisibility(on?View.VISIBLE:View.GONE);dates.setVisibility(View.GONE);});
+        int[] values={1,3,6};
+        months.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onNothingSelected(AdapterView<?> p){}
+            public void onItemSelected(AdapterView<?> p,View v,int pos,long i){setExpiryFromMonths(start,expiry,values[pos]);}
+        });
+        start.setOnFocusChangeListener((v,focus)->{if(!focus)setExpiryFromMonths(start,expiry,values[months.getSelectedItemPosition()]);});
+        action("ثبت تمدید",GOLD,()->{
+            try{
+                long s=0,e=0;
+                if(replace.isChecked()){s=PersianDateUtil.parse(start.getText().toString());e=PersianDateUtil.parse(expiry.getText().toString());}
+                db.renew(id,values[months.getSelectedItemPosition()],requiredMoney(amount),requiredMoney(cost),paid.isChecked(),replace.isChecked(),user.getText().toString(),password.getText().toString(),s,e);
+                toast("تمدید ثبت شد");customerFilter=0;showList("");
+            }catch(Exception ex){alert("خطا",ex.getMessage());}
+        });
     }
 
     private void choosePermanentCustomer(EditText name, EditText phone){
@@ -762,14 +760,21 @@ public class MainActivity extends Activity {
         content.addView(add,ap);
         add.setOnClickListener(v->permanentCustomerDialog(null));
 
+        EditText query=input("جستجوی مشتری ثابت"); content.addView(query);
+        LinearLayout results=new LinearLayout(this);results.setOrientation(LinearLayout.VERTICAL);content.addView(results);
+        query.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int b,int c){}public void onTextChanged(CharSequence s,int a,int b,int c){fillPermanent(results,s.toString());}public void afterTextChanged(Editable e){}});
+        fillPermanent(results,"");
+    }
+    private void fillPermanent(LinearLayout results,String query){
+        results.removeAllViews();
         Cursor c=db.listPermanentCustomers();
         int count=0;
         while(c.moveToNext()){
-            count++;
             long id=c.getLong(c.getColumnIndexOrThrow("_id"));
             String name=c.getString(c.getColumnIndexOrThrow("name"));
             String phone=c.getString(c.getColumnIndexOrThrow("phone"));
-
+            if(!name.contains(query)&&!(phone!=null&&phone.contains(query)))continue;
+            count++;
             LinearLayout row=new LinearLayout(this);
             row.setOrientation(LinearLayout.VERTICAL);
             row.setPadding(dp(13),dp(11),dp(13),dp(11));
@@ -795,7 +800,7 @@ public class MainActivity extends Activity {
 
             LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,-2);
             rp.setMargins(0,0,0,dp(9));
-            content.addView(row,rp);
+            results.addView(row,rp);
         }
         c.close();
 
@@ -803,7 +808,7 @@ public class MainActivity extends Activity {
             TextView empty=tv("هنوز مشتری ثابتی ثبت نشده است.\nنام و موبایل مشتریان همیشگی را اینجا نگه دار.",15,Color.GRAY,false);
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(dp(12),dp(35),dp(12),dp(35));
-            content.addView(empty);
+            results.addView(empty);
         }
     }
 
@@ -969,7 +974,7 @@ public class MainActivity extends Activity {
     private void showBackup(){
         shell("پشتیبان‌گیری");
 
-        TextView info=tv("اطلاعات اشتراک‌ها و مشتریان ثابت داخل گوشی ذخیره می‌شود. هر چند وقت یک‌بار فایل پشتیبان JSON بگیر و در جای امن نگه دار.",15,NAVY,false);
+        TextView info=tv("اطلاعات اشتراک‌ها و مشتریان ثابت داخل گوشی ذخیره می‌شود. فایل پشتیبان جدید با رمز انتخابی شما رمزگذاری می‌شود. رمز پشتیبان را در جای امن نگه دار؛ بدون آن بازیابی ممکن نیست.",15,NAVY,false);
         info.setBackground(bg(Color.WHITE,12));
         info.setPadding(dp(14),dp(14),dp(14),dp(14));
         content.addView(info);
@@ -1008,12 +1013,7 @@ public class MainActivity extends Activity {
 
         try{
             if(request==REQ_EXPORT){
-                String json=db.exportJson();
-                try(OutputStream os=getContentResolver().openOutputStream(uri)){
-                    if(os==null) throw new IOException("فایل برای نوشتن باز نشد");
-                    os.write(json.getBytes(StandardCharsets.UTF_8));
-                }
-                toast("فایل پشتیبان ذخیره شد");
+                askBackupPassword(true,pass->{String json=Vault.encryptBackup(db.exportJson(),pass);try(OutputStream os=getContentResolver().openOutputStream(uri,"wt")){if(os==null)throw new IOException("فایل باز نشد");os.write(json.getBytes(StandardCharsets.UTF_8));}toast("پشتیبان رمزگذاری‌شده ذخیره شد");});
             } else if(request==REQ_IMPORT){
                 StringBuilder sb=new StringBuilder();
                 try(BufferedReader br=new BufferedReader(new InputStreamReader(
@@ -1024,32 +1024,57 @@ public class MainActivity extends Activity {
 
                 final String payload=sb.toString();
 
-                new AlertDialog.Builder(this)
-                        .setTitle("بازیابی اطلاعات")
-                        .setMessage("اطلاعات فعلی با فایل پشتیبان جایگزین شود؟")
-                        .setPositiveButton("بازیابی",(a,b)->{
-                            try{
-                                db.importJson(payload);
-                                toast("بازیابی انجام شد");
-                                showDashboard();
-                            }catch(Exception e){
-                                alert("خطا",e.getMessage());
-                            }
-                        })
-                        .setNegativeButton("انصراف",null)
-                        .show();
+                if(Vault.encrypted(payload))askBackupPassword(false,pass->confirmRestore(Vault.decryptBackup(payload,pass)));
+                else confirmRestore(payload);
             }
         } catch(Exception e){
             alert("خطا",e.getMessage());
         }
     }
 
+    private interface PasswordAction{void run(String pass)throws Exception;}
+    private void askBackupPassword(boolean creating,PasswordAction action){
+        EditText p=passwordInput("رمز فایل پشتیبان");
+        AlertDialog d=new AlertDialog.Builder(this).setTitle(creating?"انتخاب رمز پشتیبان":"رمز پشتیبان").setView(p).setPositiveButton("ادامه",null).setNegativeButton("انصراف",null).create();
+        d.setOnShowListener(v->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{
+            String pass=p.getText().toString();
+            if(pass.isEmpty()||(creating&&pass.length()<8)){p.setError("حداقل ۸ کاراکتر");return;}
+            try{action.run(pass);d.dismiss();}catch(Exception e){alert("خطا","رمز اشتباه است یا عملیات فایل انجام نشد");}
+        }));d.show();
+    }
+    private void confirmRestore(String payload){
+        new AlertDialog.Builder(this).setTitle("بازیابی اطلاعات").setMessage("اطلاعات فعلی با فایل پشتیبان جایگزین شود؟")
+            .setPositiveButton("بازیابی",(a,b)->{try{db.importJson(payload);ExpiryAlarmReceiver.runNow(this);toast("بازیابی انجام شد");showDashboard();}catch(Exception e){alert("خطا",e.getMessage());}}).setNegativeButton("انصراف",null).show();
+    }
+    private EditText passwordInput(String hint){
+        EditText e=input(hint);e.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);e.setTextDirection(View.TEXT_DIRECTION_LTR);return e;
+    }
+    private String digits(String s){
+        StringBuilder b=new StringBuilder();for(int i=0;i<s.length();i++){int n=Character.digit(s.charAt(i),10);if(n>=0)b.append(n);}return b.toString();
+    }
+    private EditText moneyInput(String hint){
+        EditText e=input(hint);e.setRawInputType(android.text.InputType.TYPE_CLASS_NUMBER);e.setTextDirection(View.TEXT_DIRECTION_LTR);
+        e.addTextChangedListener(new TextWatcher(){
+            boolean changing=false;
+            public void beforeTextChanged(CharSequence s,int st,int c,int a){}
+            public void onTextChanged(CharSequence s,int st,int b,int c){}
+            public void afterTextChanged(Editable value){
+                if(changing)return;
+                String raw=value.toString();String ds=digits(raw);
+                if(ds.length()>15)ds=ds.substring(0,15);
+                String formatted=ds.isEmpty()?"":money(Long.parseLong(ds));
+                if(raw.equals(formatted))return;
+                int cursor=Math.max(0,Math.min(e.getSelectionStart(),raw.length()));
+                int remaining=digits(raw.substring(cursor)).length();
+                changing=true;try{e.setText(formatted);int pos=formatted.length();while(pos>0&&remaining>0){if(Character.isDigit(formatted.charAt(--pos)))remaining--;}e.setSelection(pos);}finally{changing=false;}
+            }
+        });return e;
+    }
+    private long requiredMoney(EditText e){
+        String s=digits(e.getText().toString());if(s.isEmpty())throw new IllegalArgumentException("مبلغ را وارد کن");return Long.parseLong(s);
+    }
     private long parseMoney(String s){
-        try{
-            return Long.parseLong(s.replace(",","").replace("٬","").trim());
-        }catch(Exception e){
-            return 0;
-        }
+        try{return Long.parseLong(digits(s));}catch(Exception e){return 0;}
     }
 
     private String money(long v){

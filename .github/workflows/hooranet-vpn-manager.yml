@@ -30,49 +30,7 @@ jobs:
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "build-tools;35.0.0"
-      - name: Bootstrap permanent signing key once
-        if: github.event_name == 'push' && github.event.head_commit.message == 'Bootstrap Hooranet production signing and 2.3.0 migration'
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$RUNNER_TEMP/hooranet-key"
-          export KEY_PASS="$(openssl rand -hex 32)"
-          echo "::add-mask::$KEY_PASS"
-          printf '%s' "$KEY_PASS" > "$RUNNER_TEMP/hooranet-key/password.txt"
-          keytool -genkeypair -storetype PKCS12 -keystore "$RUNNER_TEMP/hooranet-key/hooranet-production.p12" -storepass:env KEY_PASS -keypass:env KEY_PASS -alias hooranet -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Hooranet Production,O=Hooranet,C=IR"
-          cat > "$RUNNER_TEMP/transport.crt" <<'CERT'
-          -----BEGIN CERTIFICATE-----
-          MIIERzCCAq+gAwIBAgIUdBycyTTfHOdq4gNQkE6tND/N9jcwDQYJKoZIhvcNAQEL
-          BQAwMzExMC8GA1UEAwwoSG9vcmFuZXQgdGVtcG9yYXJ5IHNpZ25pbmcta2V5IHRy
-          YW5zcG9ydDAeFw0yNjEyMTUxMjEzMTBaFw0yNjEyMjIxMjEzMTBaMDMxMTAvBgNV
-          BAMMKEhvb3JhbmV0IHRlbXBvcmFyeSBzaWduaW5nLWtleSB0cmFuc3BvcnQwggGi
-          MA0GCSqGSIb3DQEBAQUAA4IBjwAwggGKAoIBgQC4RtHA8MoU34Q2BiP0VKGuZUgz
-          8MsqdmY9i/pCJdjClz9ZoEphB0a+Mz2ioDj0bDe5fo7J9k0FECgcLGa7R/P/x16E
-          vkdjhwBgNksywtoEcajlbd5fhKeyjsG3Pv4XjBuzjMAamyqPdjK68vKuMwpXJ9RX
-          J3qOmaH2fzgrXufmJMBAu8fR4JVPnFeZlxblpzsZQORpWCZ5Bx4iE8gCNCOdzODS
-          /pkfh7YxxE+UAvarS8pSQ4u1kkVPRdxJVsa9CtVNJlKw8pUomt4m6pJpGgbhQ+vU
-          NRFZdBWMFNCwEJ3p2csGLiHKLRHd53XesE+w/csWyoGuiT2dfTqa/nc0t+gcQjN8
-          tp8q8PpZH9J7QNPZepf5iw7x6OLwma7mssVuHp0/TsO0NFsdWIqJJP4px1NkcV5Y
-          6gzgw9dG1qIUC593v7uglStFLrOeHmZMgHn7GlX+BIxGwGwJTpJVkgsJmAikICYl
-          mE5ESA0vV4d9EKHznlOM+V5GJoXc8Khcp66gadECAwEAAaNTMFEwHQYDVR0OBBYE
-          FK4WaQPP1Cq0YjhwaSsfHSoy23zAMB8GA1UdIwQYMBaAFK4WaQPP1Cq0YjhwaSsf
-          HSoy23zAMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGBABl7k0+w
-          DIE2IZHGLoXgTLzQ6fPKSVecwPbE3pTS0wGZdo+67lDkiyS615SmO2DMyQYIOHVP
-          k09ZcUBdMi/9EmUb/m9K0DoUFtSNsjL3AVtsny87QEnpTodN4QThB+sQ5dulZAf9
-          oMJRPOWzY+5cmJEQ9XO32q85cTuUhwfimK5yFX1053ZJJQCcHYM8H3eQLBug5fh1
-          iCJ+eiLtPZ5HOjBBDAQsBLUw8iYxaU+x/VHDsqxBHOpMdurkgk/uWXYhx60kthsL
-          cTwApwyeqF1pUpzoQtHTHRple5w6VakEJN/8JJ76BtNc5MM1w8t5HvZlWxS0hmqb
-          1f1v/C49Tke4FPSEem0h4iMfv9+a5SQezhrz/3k8rMPER+3eKSx/XGNP7Z1DZgC2
-          atJEeraiY5zqcEOaElDz0jA7e9AU9z6qGV8kns7rye7Fi0+fB0XfxeNaXLCj72Zm
-          Q/EDGC381Pl4GsmzXsJHvuCzgSzwl4lDPON2usTpCeZ9c0Tsx60LfpCuJw==
-          -----END CERTIFICATE-----
-          CERT
-          tar -C "$RUNNER_TEMP/hooranet-key" -czf "$RUNNER_TEMP/key-kit.tar.gz" hooranet-production.p12 password.txt
-          openssl cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/key-kit.tar.gz" -outform DER -out hooranet-key-kit.cms "$RUNNER_TEMP/transport.crt"
-          rm "$RUNNER_TEMP/key-kit.tar.gz"
       - name: Restore permanent signing key for later releases
-        if: github.event_name != 'push' || github.event.head_commit.message != 'Bootstrap Hooranet production signing and 2.3.0 migration'
         env:
           KEY_B64: ${{ secrets.HOORANET_KEYSTORE_BASE64 }}
           KEY_PASS: ${{ secrets.HOORANET_KEYSTORE_PASSWORD }}
@@ -93,6 +51,7 @@ jobs:
           "$TOOLS/zipalign" -f -p 4 HooranetVPNManager/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
           "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/hooranet-key/hooranet-production.p12" --ks-key-alias hooranet --ks-pass env:KEY_PASS --key-pass env:KEY_PASS --out HooranetVPNManager-2.3.0.apk "$RUNNER_TEMP/aligned.apk"
           "$TOOLS/apksigner" verify --verbose --print-certs HooranetVPNManager-2.3.0.apk | tee certificate.txt
+          grep -Fq "Signer #1 certificate SHA-256 digest: 48a0bd598dbb90ce7b13f7b1553136948a33f5c15c3bbfb4610d61495dbd8ffe" certificate.txt
           "$TOOLS/aapt" dump badging HooranetVPNManager-2.3.0.apk | head -n 3
           sha256sum HooranetVPNManager-2.3.0.apk
       - uses: actions/upload-artifact@v4
@@ -102,12 +61,6 @@ jobs:
             HooranetVPNManager-2.3.0.apk
             certificate.txt
           retention-days: 30
-      - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push' && github.event.head_commit.message == 'Bootstrap Hooranet production signing and 2.3.0 migration'
-        with:
-          name: encrypted-signing-key-kit
-          path: hooranet-key-kit.cms
-          retention-days: 7
       - name: Clean signing files
         if: always()
         run: rm -rf "$RUNNER_TEMP/hooranet-key" "$RUNNER_TEMP/key-kit.tar.gz"

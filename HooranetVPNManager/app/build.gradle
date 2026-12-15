@@ -7,8 +7,8 @@ android {
     compileSdk 35
 
     defaultConfig {
-        // نصب در کنار نسخه 2.1.0؛ اطلاعات با فایل پشتیبان منتقل می‌شود.
-        applicationId 'ir.hooranet.vpnmanager.migration'
+        // Permanent package, installed alongside legacy versions; migrate via JSON backup.
+        applicationId 'ir.hooranet.vpnmanager.production'
         minSdk 26
         targetSdk 35
         versionCode 25

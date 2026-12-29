@@ -12,6 +12,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      HAS_SIGNING_KEY: ${{ secrets.HOORANET_KEYSTORE_BASE64 != '' && secrets.HOORANET_KEYSTORE_PASSWORD != '' }}
     permissions:
       contents: read
     steps:
@@ -23,6 +25,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Test prices and archive boundary
+        run: |
+          mkdir -p "$RUNNER_TEMP/rules-test"
+          javac -d "$RUNNER_TEMP/rules-test" HooranetVPNManager/app/src/main/java/ir/hooranet/vpnmanager/SubscriptionRules.java HooranetVPNManager/tests/SubscriptionRulesTest.java
+          java -cp "$RUNNER_TEMP/rules-test" SubscriptionRulesTest
       - name: Compile release
         run: gradle -p HooranetVPNManager assembleRelease --stacktrace
       - name: Install Android build tools
@@ -30,7 +37,25 @@ jobs:
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "build-tools;35.0.0"
+      - name: Prepare unsigned release for local signing
+        if: env.HAS_SIGNING_KEY != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p local-signing
+          TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          "$TOOLS/zipalign" -f -p 4 HooranetVPNManager/app/build/outputs/apk/release/app-release-unsigned.apk local-signing/aligned.apk
+          cp "$TOOLS/lib/apksigner.jar" local-signing/
+          "$TOOLS/aapt" dump badging local-signing/aligned.apk > local-signing/badging.txt
+          (cd local-signing && sha256sum aligned.apk apksigner.jar > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: env.HAS_SIGNING_KEY != 'true'
+        with:
+          name: HooranetVPNManager-2.4.0-unsigned-local-signing
+          path: local-signing/
+          retention-days: 7
       - name: Restore permanent signing key for later releases
+        if: env.HAS_SIGNING_KEY == 'true'
         env:
           KEY_B64: ${{ secrets.HOORANET_KEYSTORE_BASE64 }}
           KEY_PASS: ${{ secrets.HOORANET_KEYSTORE_PASSWORD }}
@@ -42,6 +67,7 @@ jobs:
           printf '%s' "$KEY_B64" | base64 -d > "$RUNNER_TEMP/hooranet-key/hooranet-production.p12"
           printf '%s' "$KEY_PASS" > "$RUNNER_TEMP/hooranet-key/password.txt"
       - name: Sign and verify APK
+        if: env.HAS_SIGNING_KEY == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -49,18 +75,20 @@ jobs:
           echo "::add-mask::$KEY_PASS"
           TOOLS="$ANDROID_HOME/build-tools/35.0.0"
           "$TOOLS/zipalign" -f -p 4 HooranetVPNManager/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
-          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/hooranet-key/hooranet-production.p12" --ks-key-alias hooranet --ks-pass env:KEY_PASS --key-pass env:KEY_PASS --out HooranetVPNManager-2.3.0.apk "$RUNNER_TEMP/aligned.apk"
-          "$TOOLS/apksigner" verify --verbose --print-certs HooranetVPNManager-2.3.0.apk | tee certificate.txt
+          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/hooranet-key/hooranet-production.p12" --ks-key-alias hooranet --ks-pass env:KEY_PASS --key-pass env:KEY_PASS --out HooranetVPNManager-2.4.0.apk "$RUNNER_TEMP/aligned.apk"
+          "$TOOLS/apksigner" verify --verbose --print-certs HooranetVPNManager-2.4.0.apk | tee certificate.txt
           grep -Fq "Signer #1 certificate SHA-256 digest: 48a0bd598dbb90ce7b13f7b1553136948a33f5c15c3bbfb4610d61495dbd8ffe" certificate.txt
-          "$TOOLS/aapt" dump badging HooranetVPNManager-2.3.0.apk | head -n 3
-          sha256sum HooranetVPNManager-2.3.0.apk
+          "$TOOLS/aapt" dump badging HooranetVPNManager-2.4.0.apk | head -n 3
+          sha256sum HooranetVPNManager-2.4.0.apk
       - uses: actions/upload-artifact@v4
+        if: env.HAS_SIGNING_KEY == 'true'
         with:
-          name: HooranetVPNManager-2.3.0
+          name: HooranetVPNManager-2.4.0
           path: |
-            HooranetVPNManager-2.3.0.apk
+            HooranetVPNManager-2.4.0.apk
             certificate.txt
           retention-days: 30
       - name: Clean signing files
         if: always()
         run: rm -rf "$RUNNER_TEMP/hooranet-key" "$RUNNER_TEMP/key-kit.tar.gz"
+

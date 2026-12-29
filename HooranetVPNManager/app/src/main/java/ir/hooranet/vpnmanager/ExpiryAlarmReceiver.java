@@ -11,6 +11,10 @@ public class ExpiryAlarmReceiver extends BroadcastReceiver {
         c.set(Calendar.HOUR_OF_DAY,0); c.set(Calendar.MINUTE,0); c.set(Calendar.SECOND,0); c.set(Calendar.MILLISECOND,0);
         return c.getTimeInMillis();
     }
+    private static long plusDays(long ms,int days){
+        Calendar c=Calendar.getInstance(); c.setTimeInMillis(ms); c.add(Calendar.DAY_OF_YEAR,days);
+        return c.getTimeInMillis();
+    }
     @Override public void onReceive(Context context,Intent intent){ runNow(context); }
     public static void runNow(Context context){
         DbHelper db=new DbHelper(context);
@@ -19,8 +23,8 @@ public class ExpiryAlarmReceiver extends BroadcastReceiver {
         while(c.moveToNext()){
             long id=c.getLong(0); String name=c.getString(1); long expiry=c.getLong(2);
             long notified=c.getLong(3); boolean archived=c.getInt(4)==1; long expiryDay=dayStart(expiry);
-            if(!archived && today>=expiryDay) db.archiveClient(id);
-            else if(!archived && today>=expiryDay-86400000L && today<expiryDay && notified!=expiry){
+            if(!archived && SubscriptionRules.shouldArchive(expiry,today,java.time.ZoneId.systemDefault())) db.archiveClientIfUnchanged(id,expiry);
+            else if(!archived && today>=plusDays(expiryDay,-1) && today<expiryDay && notified!=expiry){
                 if(sendNotification(context,id,name,PersianDateUtil.format(expiry))) db.markExpiryNotified(id,expiry);
             }
         }

@@ -84,6 +84,10 @@ public class DbHelper extends SQLiteOpenHelper {
         getWritableDatabase().update("clients",v,"_id=? AND expiry_epoch=?",new String[]{String.valueOf(id),String.valueOf(expiry)});
     }
     public void archiveClient(long id) { ContentValues v=new ContentValues(); v.put("archived",1); getWritableDatabase().update("clients",v,"_id=?",new String[]{String.valueOf(id)}); }
+    public void archiveClientIfUnchanged(long id,long expiry) {
+        ContentValues v=new ContentValues(); v.put("archived",1);
+        getWritableDatabase().update("clients",v,"_id=? AND expiry_epoch=? AND archived=0",new String[]{String.valueOf(id),String.valueOf(expiry)});
+    }
     public void restoreClient(long id) { ContentValues v=new ContentValues(); v.put("archived",0); getWritableDatabase().update("clients",v,"_id=?",new String[]{String.valueOf(id)}); }
     public int archivedCount() { return count("archived=1",null); }
 
@@ -348,3 +352,4 @@ public class DbHelper extends SQLiteOpenHelper {
         return v;
     }
 }
+

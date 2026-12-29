@@ -29,7 +29,7 @@ public class MainActivity extends Activity {
     private DbHelper db;
     private LinearLayout content;
     private EditText search;
-    private int customerFilter=0;
+    private int customerFilter=1;
 
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
@@ -147,7 +147,7 @@ public class MainActivity extends Activity {
             final int k=i;
             b.setOnClickListener(v->{
                 if(k==0)showDashboard();
-                else if(k==1)showList("");
+                else if(k==1){customerFilter=1;showList("");}
                 else if(k==2)showForm(null);
                 else showMore();
             });
@@ -167,17 +167,16 @@ public class MainActivity extends Activity {
     }
 
     private void showDashboard(){
+        ExpiryAlarmReceiver.runNow(this);
         shell("خانه");
-        content.addView(tv("امروز چه کاری انجام می‌دهی؟",20,NAVY,true));
         EditText q=input("جستجوی نام، موبایل یا Username");
         content.addView(q);
-        q.setOnEditorActionListener((v,a,event)->{customerFilter=0;showList(q.getText().toString());return true;});
-        action("جستجوی مشتری",NAVY,()->{customerFilter=0;showList(q.getText().toString());});
+        q.setOnEditorActionListener((v,a,event)->{customerFilter=1;showList(q.getText().toString());return true;});
         action("+ ثبت اشتراک جدید",GOLD,()->showForm(null));
-        action("تمدید اشتراک",GREEN,()->{customerFilter=0;showList("");search.requestFocus();});
+        action("تمدید اشتراک",GREEN,()->{customerFilter=1;showList("");search.requestFocus();});
         action("نزدیک به انقضا • "+db.count("archived=0 AND expiry_epoch<="+(System.currentTimeMillis()+7L*86400000L),null),NAVY,()->{customerFilter=2;showList("");});
-        LinearLayout matches=new LinearLayout(this);matches.setOrientation(LinearLayout.VERTICAL);content.addView(matches);
-        q.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int b,int c){}public void onTextChanged(CharSequence s,int a,int b,int c){customerFilter=0;if(s.toString().trim().isEmpty())matches.removeAllViews();else fillRows(matches,s.toString(),false);}public void afterTextChanged(Editable e){}});
+        LinearLayout matches=new LinearLayout(this);matches.setOrientation(LinearLayout.VERTICAL);content.addView(matches,1);
+        q.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int b,int c){}public void onTextChanged(CharSequence s,int a,int b,int c){customerFilter=1;if(s.toString().trim().isEmpty())matches.removeAllViews();else fillRows(matches,s.toString(),false);}public void afterTextChanged(Editable e){}});
     }
 
     private void showVersionLabel(){
@@ -193,7 +192,117 @@ public class MainActivity extends Activity {
         content.addView(label,new LinearLayout.LayoutParams(-1,-2));
     }
 
+    private static final long MAX_MONTHLY=SubscriptionRules.MAX_MONTHLY;
     private long defaultCost(){return getPreferences(MODE_PRIVATE).getLong("default_cost",500000L);}
+    private long saleRate(int index){return getPreferences(MODE_PRIVATE).getLong("sale_rate_"+index,index==0?700000L:1000000L);}
+    private long requiredMonthly(EditText e){
+        long value=requiredMoney(e);
+        if(value>MAX_MONTHLY)throw new IllegalArgumentException("مبلغ ماهانه بیش از حد مجاز است");
+        return value;
+    }
+    private void watch(EditText field,Runnable change){
+        field.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int st,int c,int a){}
+            public void onTextChanged(CharSequence s,int st,int b,int c){}
+            public void afterTextChanged(Editable e){change.run();}
+        });
+    }
+    private void addField(LinearLayout parent,String label,EditText field){
+        parent.addView(tv(label,13,NAVY,true)); parent.addView(field);
+    }
+    // Shared calculator for registration and renewal. Historical totals are loaded only by edit.
+    private final class PricingPanel {
+        final LinearLayout box=new LinearLayout(MainActivity.this);
+        final EditText amount=moneyInput("جمع فروش (تومان)");
+        final EditText cost=moneyInput("جمع خرید (تومان)");
+        final EditText custom=moneyInput("فروش ماهانه دلخواه");
+        final TextView profit=tv("سود: 0 تومان",16,GREEN,true);
+        final TextView customLabel=tv("فروش ماهانه دلخواه (تومان)",13,NAVY,true);
+        final Button[] rates=new Button[3];
+        int months=1;
+        int selected;
+        PricingPanel(boolean existing){
+            selected=existing?-1:Math.max(0,Math.min(2,getPreferences(MODE_PRIVATE).getInt("last_sale_rate",0)));
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.addView(tv("تعرفه فروش ماهانه (تومان)",14,NAVY,true));
+            LinearLayout row=new LinearLayout(MainActivity.this);
+            for(int i=0;i<rates.length;i++){
+                final int choice=i;
+                rates[i]=btn(i==2?"دلخواه":money(saleRate(i)));
+                rates[i].setTextSize(13);
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(46),1);
+                lp.setMargins(dp(2),0,dp(2),dp(6)); row.addView(rates[i],lp);
+                rates[i].setOnClickListener(v->{selected=choice;refreshRate();recalculateSale();});
+            }
+            box.addView(row);
+            custom.setText(String.valueOf(getPreferences(MODE_PRIVATE).getLong("last_custom_sale",saleRate(0))));
+            box.addView(customLabel);box.addView(custom);
+            addField(box,"جمع فروش قابل تغییر (تومان)",amount);
+            addField(box,"جمع خرید قابل تغییر (تومان)",cost);
+            profit.setBackground(bg(Color.WHITE,10)); box.addView(profit);
+            watch(custom,()->{if(selected==2)recalculateSale();});
+            watch(amount,this::updateProfit); watch(cost,this::updateProfit);
+            refreshRate();
+            if(!existing)recalculateTotals();
+        }
+        void refreshRate(){
+            for(int i=0;i<rates.length;i++)rates[i].setBackground(bg(i==selected?GOLD:NAVY,12));
+            customLabel.setVisibility(selected==2?View.VISIBLE:View.GONE);
+            custom.setVisibility(selected==2?View.VISIBLE:View.GONE);
+        }
+        void setMonths(int value){
+            months=value;
+            if(selected<0){selected=0;refreshRate();}
+            recalculateTotals();
+        }
+        void recalculateSale(){
+            if(selected<0)return;
+            long rate=selected==2?parseMoney(custom.getText().toString()):saleRate(selected);
+            if((selected==2&&digits(custom.getText().toString()).isEmpty())||rate>MAX_MONTHLY){
+                amount.setText(""); return;
+            }
+            amount.setText(String.valueOf(SubscriptionRules.total(rate,months)));
+        }
+        void recalculateTotals(){
+            recalculateSale();
+            long monthly=defaultCost();
+            cost.setText(monthly>MAX_MONTHLY?"":String.valueOf(SubscriptionRules.total(monthly,months)));
+        }
+        void updateProfit(){
+            long value=parseMoney(amount.getText().toString())-parseMoney(cost.getText().toString());
+            profit.setText("سود: "+money(value)+" تومان");profit.setTextColor(value>=0?GREEN:RED);
+        }
+        void validate(){if(selected==2)requiredMonthly(custom);}
+        void remember(){
+            if(selected<0)return;
+            SharedPreferences.Editor prefs=getPreferences(MODE_PRIVATE).edit().putInt("last_sale_rate",selected);
+            if(selected==2){
+                String raw=digits(custom.getText().toString());
+                long rate=parseMoney(raw);
+                if(!raw.isEmpty()&&rate<=MAX_MONTHLY)prefs.putLong("last_custom_sale",rate);
+            }
+            prefs.apply();
+        }
+    }
+    private LinearLayout durationRow(int initial,java.util.function.IntConsumer onChange){
+        LinearLayout row=new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        int[] values={1,3,6};
+        String[] labels={"۱ ماه","۳ ماه","۶ ماه"};
+        Button[] buttons=new Button[3];
+        for(int i=0;i<3;i++){
+            final int m=values[i];
+            Button button=btn(labels[i]);buttons[i]=button;
+            button.setBackground(bg(m==initial?GOLD:NAVY,12));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(46),1);
+            lp.setMargins(dp(3),0,dp(3),dp(6));row.addView(button,lp);
+            button.setOnClickListener(v->{
+                for(Button b:buttons)b.setBackground(bg(NAVY,12));
+                button.setBackground(bg(GOLD,12));onChange.accept(m);
+            });
+        }
+        return row;
+    }
     private void showMore(){
         shell("بیشتر");
         action("گزارش مالی",NAVY,()->{int[] ym=PersianDateUtil.currentJalaliYearMonth();showFinancialReport(ym[0],ym[1]);});
@@ -205,9 +314,17 @@ public class MainActivity extends Activity {
     }
     private void showSettings(){
         shell("تنظیمات");
-        content.addView(tv("قیمت خرید پیش‌فرض (تومان)",15,NAVY,true));
-        EditText cost=moneyInput("قیمت خرید"); cost.setText(String.valueOf(defaultCost())); content.addView(cost);
-        action("ذخیره",GOLD,()->{try{getPreferences(MODE_PRIVATE).edit().putLong("default_cost",requiredMoney(cost)).apply();toast("ذخیره شد");showMore();}catch(Exception e){alert("خطا",e.getMessage());}});
+        EditText cost=moneyInput("خرید ماهانه"); cost.setText(String.valueOf(defaultCost()));
+        EditText first=moneyInput("تعرفه اول"); first.setText(String.valueOf(saleRate(0)));
+        EditText second=moneyInput("تعرفه دوم"); second.setText(String.valueOf(saleRate(1)));
+        addField(content,"خرید ماهانه پیش‌فرض (تومان)",cost);
+        addField(content,"فروش ماهانه • تعرفه اول (تومان)",first);
+        addField(content,"فروش ماهانه • تعرفه دوم (تومان)",second);
+        action("ذخیره",GOLD,()->{try{
+            long c=requiredMonthly(cost),a=requiredMonthly(first),b=requiredMonthly(second);
+            getPreferences(MODE_PRIVATE).edit().putLong("default_cost",c).putLong("sale_rate_0",a).putLong("sale_rate_1",b).apply();
+            toast("ذخیره شد");showMore();
+        }catch(Exception e){alert("خطا",e.getMessage());}});
         showVersionLabel();
     }
 
@@ -233,11 +350,12 @@ public class MainActivity extends Activity {
     }
 
     private void showList(String q){
+        ExpiryAlarmReceiver.runNow(this);
         shell("مشتریان");
         search=input("جستجوی نام، موبایل یا Username");
         search.setText(q); content.addView(search);
         Spinner filter=new Spinner(this);
-        filter.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"همه مشتریان","فعال","نزدیک به انقضا","بایگانی","بدهکار","مشتریان ثابت"}));
+        filter.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"همه (شامل بایگانی)","فهرست فعال","نزدیک به انقضا","بایگانی","بدهکار","مشتریان ثابت"}));
         styleSpinner(filter); filter.setSelection(customerFilter); content.addView(filter);
         LinearLayout box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); content.addView(box);
         search.addTextChangedListener(new TextWatcher(){
@@ -248,7 +366,7 @@ public class MainActivity extends Activity {
         filter.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
             public void onNothingSelected(AdapterView<?> p){}
             public void onItemSelected(AdapterView<?> p,View v,int pos,long id){
-                if(pos==5){customerFilter=0;showPermanentCustomers();return;}
+                if(pos==5){customerFilter=1;showPermanentCustomers();return;}
                 customerFilter=pos;fillRows(box,search.getText().toString(),false);
             }
         });
@@ -256,11 +374,12 @@ public class MainActivity extends Activity {
     }
 
     private void showArchive(String q){
+        ExpiryAlarmReceiver.runNow(this);
         shell("بایگانی مشتریان");
         Button back=btn("بازگشت به مشتریان فعال");
         back.setBackground(bg(GOLD,12));
         content.addView(back,new LinearLayout.LayoutParams(-1,dp(48)));
-        back.setOnClickListener(v->showList(""));
+        back.setOnClickListener(v->{customerFilter=1;showList("");});
         EditText filter=input("جست‌وجو در بایگانی");
         filter.setText(q);
         content.addView(filter);
@@ -291,14 +410,10 @@ public class MainActivity extends Activity {
             item.setBackground(bg(Color.WHITE,12));
             item.addView(tv(name+" • "+user,15,NAVY,true));
             item.addView(tv("موبایل: "+(phone==null?"":phone)+" | انقضا: "+expiry,13,Color.DKGRAY,false));
-            Button restore=btn("بازگردانی به فهرست فعال");
+            Button restore=btn("تمدید و بازگشت به فهرست فعال");
             restore.setBackground(bg(GREEN,10));
             item.addView(restore,new LinearLayout.LayoutParams(-1,dp(44)));
-            restore.setOnClickListener(v->{
-                db.restoreClient(id);
-                toast("مشتری به فهرست فعال بازگردانده شد");
-                fillArchiveRows(rows,q);
-            });
+            restore.setOnClickListener(v->renewDialog(id,null));
             item.setOnClickListener(v->showDetail(id));
             LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);
             p.setMargins(0,0,0,dp(8));
@@ -379,27 +494,9 @@ public class MainActivity extends Activity {
         EditText server=input("نام سرور / لوکیشن");
         EditText start=input("تاریخ شروع شمسی - مثال 1405/07/01");
         EditText expiry=input("تاریخ انقضا شمسی");
-        EditText amount=moneyInput("مبلغ فروش (تومان)");
-        EditText purchaseCost=moneyInput("قیمت خرید (تومان)");
-        TextView profitPreview=tv("سود: ۰ تومان",15,GREEN,true);
-        profitPreview.setBackground(bg(Color.WHITE,10));
-        profitPreview.setPadding(dp(12),dp(10),dp(12),dp(10));
+        PricingPanel pricing=new PricingPanel(id!=null);
+        EditText amount=pricing.amount, purchaseCost=pricing.cost;
         EditText notes=input("توضیحات");
-
-        TextWatcher profitWatcher=new TextWatcher(){
-            public void beforeTextChanged(CharSequence s,int st,int count,int after){}
-            public void onTextChanged(CharSequence s,int st,int before,int count){
-                long sale=parseMoney(amount.getText().toString());
-                long cost=parseMoney(purchaseCost.getText().toString());
-                long p=sale-cost;
-                profitPreview.setText("سود: "+money(p)+" تومان");
-                profitPreview.setTextColor(p>=0?GREEN:RED);
-            }
-            public void afterTextChanged(Editable e){}
-        };
-        amount.addTextChangedListener(profitWatcher);
-        purchaseCost.addTextChangedListener(profitWatcher);
-        if(id==null)purchaseCost.setText(String.valueOf(defaultCost()));
 
         Button choosePermanent=btn("انتخاب مشتری ثابت");
         choosePermanent.setBackground(bg(GOLD,12));
@@ -418,29 +515,22 @@ public class MainActivity extends Activity {
         setExpiryFromMonths(start,expiry,1);
 
         TextView durationTitle=tv("مدت اشتراک",14,NAVY,true);
-        LinearLayout durationRow=new LinearLayout(this);
-        durationRow.setOrientation(LinearLayout.HORIZONTAL);
-        durationRow.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-
-        Button oneMonth=btn("۱ ماه");
-        Button threeMonths=btn("۳ ماه");
-        Button sixMonths=btn("۶ ماه");
-        oneMonth.setBackground(bg(GOLD,12));
-
-        Button[] durationButtons={oneMonth,threeMonths,sixMonths};
-        int[] durationValues={1,3,6};
-        for(int i=0;i<durationButtons.length;i++){
-            final int monthsValue=durationValues[i];
-            Button selectedButton=durationButtons[i];
-            selectedButton.setOnClickListener(v->{
-                for(Button x:durationButtons) x.setBackground(bg(NAVY,12));
-                selectedButton.setBackground(bg(GOLD,12));
-                setExpiryFromMonths(start,expiry,monthsValue);
-            });
-            LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(0,dp(46),1);
-            bp.setMargins(dp(3),0,dp(3),dp(9));
-            durationRow.addView(selectedButton,bp);
+        final int[] selectedMonths={1};
+        if(id!=null){
+            try(Cursor c=db.getClient(id)){
+                if(c.moveToFirst()){
+                    long oldStart=c.getLong(c.getColumnIndexOrThrow("start_epoch"));
+                    long oldExpiry=c.getLong(c.getColumnIndexOrThrow("expiry_epoch"));
+                    for(int m:new int[]{1,3,6})
+                        if(PersianDateUtil.format(PersianDateUtil.addMonths(oldStart,m)).equals(PersianDateUtil.format(oldExpiry)))selectedMonths[0]=m;
+                }
+            }
         }
+        pricing.months=selectedMonths[0];
+        LinearLayout durationRow=durationRow(id==null?1:0,m->{
+            selectedMonths[0]=m;setExpiryFromMonths(start,expiry,m);pricing.setMonths(m);
+        });
+        start.setOnFocusChangeListener((v,focus)->{if(!focus&&id==null)setExpiryFromMonths(start,expiry,selectedMonths[0]);});
 
         Spinner type=new Spinner(this);
         type.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,
@@ -462,11 +552,7 @@ public class MainActivity extends Activity {
         content.addView(password);
         content.addView(durationTitle);
         content.addView(durationRow);
-        content.addView(amount);
-        content.addView(purchaseCost);
-        LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(-1,dp(50));
-        fp.setMargins(0,0,0,dp(9));
-        content.addView(profitPreview,fp);
+        content.addView(pricing.box);
         content.addView(paid);
         LinearLayout extra=new LinearLayout(this); extra.setOrientation(LinearLayout.VERTICAL);
         Button more=btn("اطلاعات تکمیلی و تاریخ‌ها"); content.addView(more);
@@ -510,6 +596,7 @@ public class MainActivity extends Activity {
 
                 if(e<s)throw new Exception("تاریخ انقضا باید بعد از شروع باشد");
 
+                pricing.validate();
                 long money=requiredMoney(amount);
                 long cost=requiredMoney(purchaseCost);
 
@@ -532,6 +619,8 @@ public class MainActivity extends Activity {
                     db.savePermanentCustomer(null,name.getText().toString(),phone.getText().toString());
                 }
 
+                if(id==null)pricing.remember();
+                customerFilter=1;
                 toast(rememberPermanent.isChecked()?"اشتراک و مشتری ثابت ذخیره شد":"ذخیره شد");
                 showList("");
             }catch(Exception ex){
@@ -693,37 +782,29 @@ public class MainActivity extends Activity {
         EditText user=input("Username جدید");user.setTextDirection(View.TEXT_DIRECTION_LTR);
         EditText password=passwordInput("Password جدید");
         credentials.addView(user);credentials.addView(password);
-        Spinner months=new Spinner(this);months.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"۱ ماه","۳ ماه","۶ ماه"}));styleSpinner(months);content.addView(months);
-        EditText amount=moneyInput("مبلغ فروش تمدید (تومان)");
-        EditText cost=moneyInput("قیمت خرید تمدید (تومان)");
-        TextView profit=tv("سود تمدید",15,GREEN,true);
-        content.addView(amount);content.addView(cost);content.addView(profit);
-        TextWatcher watcher=new TextWatcher(){
-            public void beforeTextChanged(CharSequence s,int st,int c,int a){}
-            public void onTextChanged(CharSequence s,int st,int b,int c){long p=parseMoney(amount.getText().toString())-parseMoney(cost.getText().toString());profit.setText("سود: "+money(p)+" تومان");profit.setTextColor(p>=0?GREEN:RED);}
-            public void afterTextChanged(Editable e){}
-        };
-        amount.addTextChangedListener(watcher);cost.addTextChangedListener(watcher);cost.setText(String.valueOf(defaultCost()));
-        CheckBox paid=new CheckBox(this);paid.setText("پرداخت شده");paid.setChecked(true);content.addView(paid);
-        LinearLayout dates=new LinearLayout(this);dates.setOrientation(LinearLayout.VERTICAL);dates.setVisibility(View.GONE);
+        PricingPanel pricing=new PricingPanel(false);
+        EditText amount=pricing.amount,cost=pricing.cost;
+        final int[] months={1};
         EditText start=input("تاریخ شروع شمسی");start.setText(PersianDateUtil.today());
         EditText expiry=input("تاریخ انقضا");setExpiryFromMonths(start,expiry,1);
+        content.addView(tv("مدت اشتراک",14,NAVY,true));
+        content.addView(durationRow(1,m->{months[0]=m;setExpiryFromMonths(start,expiry,m);pricing.setMonths(m);}));
+        content.addView(pricing.box);
+        CheckBox paid=new CheckBox(this);paid.setText("پرداخت شده");paid.setChecked(true);content.addView(paid);
+        LinearLayout dates=new LinearLayout(this);dates.setOrientation(LinearLayout.VERTICAL);dates.setVisibility(View.GONE);
         dates.addView(start);dates.addView(expiry);
         Button dateButton=btn("تغییر تاریخ‌ها (اختیاری)");content.addView(dateButton);content.addView(dates);
         dateButton.setOnClickListener(v->dates.setVisibility(dates.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
         replace.setOnCheckedChangeListener((v,on)->{credentials.setVisibility(on?View.VISIBLE:View.GONE);dateButton.setVisibility(on?View.VISIBLE:View.GONE);dates.setVisibility(View.GONE);});
-        int[] values={1,3,6};
-        months.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-            public void onNothingSelected(AdapterView<?> p){}
-            public void onItemSelected(AdapterView<?> p,View v,int pos,long i){setExpiryFromMonths(start,expiry,values[pos]);}
-        });
-        start.setOnFocusChangeListener((v,focus)->{if(!focus)setExpiryFromMonths(start,expiry,values[months.getSelectedItemPosition()]);});
+        start.setOnFocusChangeListener((v,focus)->{if(!focus)setExpiryFromMonths(start,expiry,months[0]);});
         action("ثبت تمدید",GOLD,()->{
             try{
                 long s=0,e=0;
                 if(replace.isChecked()){s=PersianDateUtil.parse(start.getText().toString());e=PersianDateUtil.parse(expiry.getText().toString());}
-                db.renew(id,values[months.getSelectedItemPosition()],requiredMoney(amount),requiredMoney(cost),paid.isChecked(),replace.isChecked(),user.getText().toString(),password.getText().toString(),s,e);
-                toast("تمدید ثبت شد");customerFilter=0;showList("");
+                pricing.validate();
+                db.renew(id,months[0],requiredMoney(amount),requiredMoney(cost),paid.isChecked(),replace.isChecked(),user.getText().toString(),password.getText().toString(),s,e);
+                pricing.remember();
+                toast("تمدید ثبت شد");customerFilter=1;showList("");
             }catch(Exception ex){alert("خطا",ex.getMessage());}
         });
     }
@@ -1101,3 +1182,4 @@ public class MainActivity extends Activity {
                 .show();
     }
 }
+

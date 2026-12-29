@@ -37,7 +37,12 @@ public class PersianDateUtil {
         }catch(Exception e){ return ms; }
     }
 
-    public static int daysRemaining(long expiryMs){ return (int)Math.ceil((expiryMs-System.currentTimeMillis())/86400000.0); }
+    public static int daysRemaining(long expiryMs){
+        java.time.ZoneId zone=java.time.ZoneId.systemDefault();
+        java.time.LocalDate today=java.time.LocalDate.now(zone);
+        java.time.LocalDate expiry=java.time.Instant.ofEpochMilli(expiryMs).atZone(zone).toLocalDate();
+        return (int)java.time.temporal.ChronoUnit.DAYS.between(today,expiry);
+    }
 
     public static int[] currentJalaliYearMonth(){
         try{
@@ -98,3 +103,4 @@ public class PersianDateUtil {
         return new int[]{jy,jm,jd};
     }
 }
+
